@@ -1,0 +1,29 @@
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"! "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"I "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"am "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"the "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"fake "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"provider"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":". "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"I "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"cost "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"nothing"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-fake","object":"chat.completion.chunk","model":"fake-chat","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":30,"total_tokens":50}}
+
+data: [DONE]

@@ -1,0 +1,57 @@
+{
+  "mappings": [
+    {
+      "name": "error 500 on demand",
+      "priority": 1,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions", "bodyPatterns": [{ "contains": "FAKE_500" }] },
+      "response": { "status": 500, "jsonBody": { "error": { "message": "fake crash" } } }
+    },
+    {
+      "name": "error 429 on demand",
+      "priority": 1,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions", "bodyPatterns": [{ "contains": "FAKE_429" }] },
+      "response": { "status": 429, "jsonBody": { "error": { "message": "fake rate limit" } } }
+    },
+    {
+      "name": "stream that stops in the middle",
+      "priority": 1,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions", "bodyPatterns": [{ "contains": "FAKE_BROKEN" }] },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "text/event-stream" },
+        "bodyFileName": "stream-broken.txt"
+      }
+    },
+    {
+      "name": "normal stream, about 2 seconds long",
+      "priority": 5,
+      "request": {
+        "method": "POST", "urlPath": "/v1/chat/completions",
+        "bodyPatterns": [{ "matchesJsonPath": { "expression": "$.stream", "equalTo": "true" } }]
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "text/event-stream" },
+        "bodyFileName": "stream.txt",
+        "chunkedDribbleDelay": { "numberOfChunks": 14, "totalDuration": 2000 }
+      }
+    },
+    {
+      "name": "normal answer",
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions" },
+      "response": {
+        "status": 200,
+        "fixedDelayMilliseconds": 300,
+        "jsonBody": {
+          "id": "chatcmpl-fake", "object": "chat.completion", "created": 1767225600, "model": "fake-chat",
+          "choices": [{
+            "index": 0, "finish_reason": "stop",
+            "message": { "role": "assistant", "content": "Hello! I am the fake provider. I cost nothing." }
+          }],
+          "usage": { "prompt_tokens": 20, "completion_tokens": 30, "total_tokens": 50 }
+        }
+      }
+    }
+  ]
+}

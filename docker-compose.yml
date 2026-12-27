@@ -1,0 +1,63 @@
+name: sentinel
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17        # plain Postgres + the vector extension we need in Guide 2
+    environment:
+      POSTGRES_DB: sentinel
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?set it in .env}
+    ports: ["127.0.0.1:5433:5432"]       # 127.0.0.1 = only your laptop can connect
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
+      interval: 5s
+      retries: 20
+    mem_limit: 512m
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:6380:6379"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    mem_limit: 192m
+
+  kafka:
+    image: apache/kafka:4.1.0            # one broker, no ZooKeeper
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+    ports: ["127.0.0.1:9092:9092"]
+    mem_limit: 768m
+
+  fake-llm:                              # a pretend AI provider: free, offline, and it can fail on demand
+    image: wiremock/wiremock:3.13.1
+    command: ["--global-response-templating", "--disable-banner"]
+    ports: ["127.0.0.1:8089:8080"]
+    volumes: ["./infra/wiremock:/home/wiremock:ro"]
+    mem_limit: 384m
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set it in .env}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?set it in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 384m
+
+volumes:
+  pg-data:
+  redis-data:
+
