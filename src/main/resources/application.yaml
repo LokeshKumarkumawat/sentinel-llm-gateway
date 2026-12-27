@@ -1,3 +1,65 @@
 spring:
   application:
     name: sentinel
+  config:
+    import: "optional:file:.env[.properties]"   # reads .env from the folder you start the app in
+  threads:
+    virtual:
+      enabled: true                             # one cheap virtual thread per request
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost:5433}/sentinel
+    username: sentinel
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      connection-timeout: 3000                  # wait 3 seconds for a connection, not the default 30
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6380}
+      connect-timeout: 500ms
+      timeout: 250ms                            # Redis must answer fast, or we treat it as down
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        max.block.ms: 500                       # do not let a dead Kafka hold a request for 60 seconds
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        linger.ms: 5
+    consumer:
+      auto-offset-reset: earliest
+
+server:
+  port: 8080
+  shutdown: graceful                            # finish running streams before stopping
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+sentinel:
+  admin-token: ${SENTINEL_ADMIN_TOKEN}
+  default-max-tokens: 1024                      # used when the app does not send max_tokens
+  max-tokens-cap: 8192
+  max-body-bytes: 1000000
+  expected-pods: 1                              # the local limiter divides the limit by this number
+  provider-timeout: 60s
+  providers:
+    fake:
+      base-url: http://localhost:8089/v1
+      api-key: not-needed
+    gemini:
+      base-url: https://generativelanguage.googleapis.com/v1beta/openai
+      api-key: ${GEMINI_API_KEY:}
+    groq:
+      base-url: https://api.groq.com/openai/v1
+      api-key: ${GROQ_API_KEY:}
+  models:                                       # name = what apps send. upstream-model = what the provider gets.
+    - { name: fake-chat,    provider: fake,   upstream-model: fake-chat }
+    - { name: gemini-lite,  provider: gemini, upstream-model: gemini-3.1-flash-lite }
+    - { name: gemini-flash, provider: gemini, upstream-model: gemini-3.8-flash }
+    - { name: gpt-oss,      provider: groq,   upstream-model: openai/gpt-oss-20b }
+
