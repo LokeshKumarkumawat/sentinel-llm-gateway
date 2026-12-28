@@ -56,7 +56,8 @@ public class ApiKeyService {
         return db.sql("""
                         SELECT t.id AS team_id, t.name AS team_name, t.monthly_token_limit AS team_limit,
                                t.redis_down_policy, a.id AS app_id, a.name AS app_name,
-                               a.monthly_token_limit AS app_limit, a.requests_per_minute, a.burst
+                               a.monthly_token_limit AS app_limit, a.requests_per_minute, a.burst,
+                               a.mask_pii, a.injection_mode, a.cache_minutes
                         FROM api_key k
                         JOIN app a  ON a.id = k.app_id
                         JOIN team t ON t.id = a.team_id
@@ -67,7 +68,8 @@ public class ApiKeyService {
                         row.getLong("team_id"), row.getString("team_name"), row.getLong("team_limit"),
                         "OPEN".equals(row.getString("redis_down_policy")),
                         row.getLong("app_id"), row.getString("app_name"), row.getLong("app_limit"),
-                        row.getInt("requests_per_minute"), row.getInt("burst")))
+                        row.getInt("requests_per_minute"), row.getInt("burst"),
+                        row.getBoolean("mask_pii"), row.getString("injection_mode"), row.getInt("cache_minutes")))
                 .optional();
     }
 

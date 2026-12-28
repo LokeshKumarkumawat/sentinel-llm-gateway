@@ -1,15 +1,12 @@
 package com.bytebyteboot.sentinel.admin;
 
-import com.bytebyteboot.sentinel.api.exception.GatewayException;
 import com.bytebyteboot.sentinel.auth.ApiKeyService;
-import com.bytebyteboot.sentinel.config.SentinelProperties;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,21 +20,21 @@ public class AdminController {
 
     public record NewApp(String name, long monthlyTokenLimit, int requestsPerMinute, int burst) {}
 
-    private final JdbcClient db;
-    private final byte[] adminToken;
+    /** How Sentinel protects one app. */
+    public record Policy(boolean maskPii, String injectionMode, int cacheMinutes) {}
 
-    public AdminController(JdbcClient db, SentinelProperties config) {
-        if (config.adminToken() == null || config.adminToken().length() < 20) {
-            throw new IllegalStateException("SENTINEL_ADMIN_TOKEN must have at least 20 characters");
-        }
+    private final JdbcClient db;
+    private final AdminAuth auth;
+
+    public AdminController(JdbcClient db, AdminAuth auth) {
         this.db = db;
-        this.adminToken = config.adminToken().getBytes(StandardCharsets.UTF_8);
+        this.auth = auth;
     }
 
     @PostMapping("/teams")
     public Map<String, Object> createTeam(@RequestHeader(name = "X-Admin-Token", required = false) String token,
                                           @RequestBody NewTeam team) {
-        checkAdmin(token);
+        auth.check(token);
         long id = db.sql("""
                         INSERT INTO team (name, monthly_token_limit, redis_down_policy)
                         VALUES (:name, :limit, :policy) RETURNING id
@@ -52,7 +49,7 @@ public class AdminController {
     @PostMapping("/teams/{teamId}/apps")
     public Map<String, Object> createApp(@RequestHeader(name = "X-Admin-Token", required = false) String token,
                                          @PathVariable("teamId") long teamId, @RequestBody NewApp app) {
-        checkAdmin(token);
+        auth.check(token);
         long id = db.sql("""
                         INSERT INTO app (team_id, name, monthly_token_limit, requests_per_minute, burst)
                         VALUES (:team, :name, :limit, :rpm, :burst) RETURNING id
@@ -70,7 +67,7 @@ public class AdminController {
     @PostMapping("/apps/{appId}/keys")
     public Map<String, Object> createKey(@RequestHeader(name = "X-Admin-Token", required = false) String token,
                                          @PathVariable("appId") long appId) {
-        checkAdmin(token);
+        auth.check(token);
         String key = ApiKeyService.newKey();
         long id = db.sql("INSERT INTO api_key (app_id, key_prefix, key_hash) VALUES (:app, :prefix, :hash) RETURNING id")
                 .param("app", appId)
@@ -83,17 +80,26 @@ public class AdminController {
     @DeleteMapping("/keys/{keyId}")
     public Map<String, Object> revokeKey(@RequestHeader(name = "X-Admin-Token", required = false) String token,
                                          @PathVariable("keyId") long keyId) {
-        checkAdmin(token);
+        auth.check(token);
         int changed = db.sql("UPDATE api_key SET revoked_at = now() WHERE id = :id AND revoked_at IS NULL")
                 .param("id", keyId).update();
         return Map.of("revoked", changed == 1);
     }
 
-    private void checkAdmin(String token) {
-        // isEqual always takes the same time, so an attacker cannot guess the token letter by letter.
-        if (token == null || !MessageDigest.isEqual(adminToken, token.getBytes(StandardCharsets.UTF_8))) {
-            throw new GatewayException(401, "invalid_admin_token", "Wrong or missing X-Admin-Token.");
-        }
+    /** Changes the protection of one app. Works for new calls after at most 30 seconds. */
+    @PutMapping("/apps/{appId}/policy")
+    public Map<String, Object> setPolicy(@RequestHeader(name = "X-Admin-Token", required = false) String token,
+                                         @PathVariable("appId") long appId, @RequestBody Policy policy) {
+        auth.check(token);
+        int changed = db.sql("""
+                        UPDATE app SET mask_pii = :mask, injection_mode = :injection, cache_minutes = :cache
+                        WHERE id = :app
+                        """)
+                .param("mask", policy.maskPii())
+                .param("injection", policy.injectionMode())
+                .param("cache", policy.cacheMinutes())
+                .param("app", appId)
+                .update();
+        return Map.of("changed", changed == 1);
     }
 }
-

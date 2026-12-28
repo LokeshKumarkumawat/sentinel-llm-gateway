@@ -10,5 +10,8 @@ public record Caller(
         String appName,
         long appTokenLimit,
         int requestsPerMinute,
-        int burst) {}
+        int burst,
+        boolean maskPii,
+        String injectionMode,           // OFF, MONITOR or BLOCK
+        int cacheMinutes) {}            // 0 = no cache
 

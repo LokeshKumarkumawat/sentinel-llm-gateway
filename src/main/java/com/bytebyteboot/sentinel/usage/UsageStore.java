@@ -18,17 +18,24 @@ public class UsageStore {
      * Returns true for a new event and false for one we already have. Saving twice is harmless.
      */
     public boolean save(UsageEvent e) {
+        UsageEvent.Details d = e.details() == null ? UsageEvent.Details.NONE : e.details();
         // Dollars per million tokens x tokens = millionths of a dollar. No rounding problems.
+        // The price is looked up once and used twice: for the cost, and for what the cache saved.
         return db.sql("""
+                        WITH price AS (
+                          SELECT input_usd_per_million AS i, output_usd_per_million AS o
+                          FROM model_price
+                          WHERE provider = :provider AND model = :model AND valid_from <= :at
+                          ORDER BY valid_from DESC LIMIT 1
+                        )
                         INSERT INTO usage_event (request_id, occurred_at, team_id, app_id, feature, provider, model, status,
                                                  streamed, input_tokens, output_tokens, tokens_estimated,
-                                                 latency_ms, first_token_ms, cost_micros)
+                                                 latency_ms, first_token_ms, requested_model, route_reason, switched,
+                                                 masked_values, cache_hit, cost_micros, saved_micros)
                         VALUES (:id, :at, :team, :app, :feature, :provider, :model, :status,
-                                :streamed, :input, :output, :estimated, :latency, :firstToken,
-                                (SELECT round(:input * p.input_usd_per_million + :output * p.output_usd_per_million)
-                                 FROM model_price p
-                                 WHERE p.provider = :provider AND p.model = :model AND p.valid_from <= :at
-                                 ORDER BY p.valid_from DESC LIMIT 1))
+                                :streamed, :input, :output, :estimated, :latency, :firstToken, :requested, :reason, :switched,
+                                :masked, :cacheHit, (SELECT round(:input * i + :output * o) FROM price),
+                                COALESCE((SELECT round(:savedInput * i + :savedOutput * o) FROM price), 0))
                         ON CONFLICT (request_id) DO NOTHING
                         """)
                 .param("id", e.requestId())
@@ -45,6 +52,13 @@ public class UsageStore {
                 .param("estimated", e.tokensEstimated())
                 .param("latency", e.latencyMs())
                 .param("firstToken", e.firstTokenMs())
+                .param("requested", d.requestedModel())
+                .param("reason", d.routeReason())
+                .param("switched", d.switched())
+                .param("masked", d.maskedValues())
+                .param("cacheHit", d.cacheHit())
+                .param("savedInput", d.savedInputTokens())
+                .param("savedOutput", d.savedOutputTokens())
                 .update() == 1;
     }
 
