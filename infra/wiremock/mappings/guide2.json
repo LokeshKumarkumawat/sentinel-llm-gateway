@@ -1,0 +1,34 @@
+{
+  "mappings": [
+    {
+      "name": "repeats the prompt, but cuts the placeholders into pieces",
+      "priority": 1,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions", "bodyPatterns": [{ "contains": "FAKE_PII" }] },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "text/event-stream" },
+        "bodyFileName": "stream-pii.txt",
+        "chunkedDribbleDelay": { "numberOfChunks": 6, "totalDuration": 600 }
+      }
+    },
+    {
+      "name": "says nothing for two minutes",
+      "priority": 1,
+      "request": { "method": "POST", "urlPath": "/v1/chat/completions", "bodyPatterns": [{ "contains": "FAKE_SILENT" }] },
+      "response": { "status": 200, "fixedDelayMilliseconds": 120000, "jsonBody": {} }
+    },
+    {
+      "name": "embeddings",
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/v1/embeddings" },
+      "response": {
+        "status": 200,
+        "jsonBody": {
+          "object": "list", "model": "fake-embed",
+          "data": [{ "object": "embedding", "index": 0, "embedding": [0.12, -0.03, 0.98] }],
+          "usage": { "prompt_tokens": 7, "total_tokens": 7 }
+        }
+      }
+    }
+  ]
+}

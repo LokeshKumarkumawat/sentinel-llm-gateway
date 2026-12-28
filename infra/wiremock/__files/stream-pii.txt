@@ -1,0 +1,11 @@
+data: {"choices":[{"index":0,"delta":{"content":"Hello! I will call [PHO"},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"NE_1] and write to ["},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"EMAIL_"},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"1]. See list[0]."},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":25,"total_tokens":65}}
+
+data: [DONE]

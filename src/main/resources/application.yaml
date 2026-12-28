@@ -30,6 +30,12 @@ spring:
     consumer:
       auto-offset-reset: earliest
 
+  ai:
+    embedding:
+      transformer:
+        cache:
+          directory: ./.models                  # the embedding model is downloaded once, about 90 MB
+
 server:
   port: 8080
   shutdown: graceful                            # finish running streams before stopping
@@ -42,6 +48,7 @@ management:
 
 sentinel:
   admin-token: ${SENTINEL_ADMIN_TOKEN}
+  audit-key: ${SENTINEL_AUDIT_KEY}              # signs the audit log. Keep it away from database admins.
   default-max-tokens: 1024                      # used when the app does not send max_tokens
   max-tokens-cap: 8192
   max-body-bytes: 1000000
@@ -57,9 +64,30 @@ sentinel:
     groq:
       base-url: https://api.groq.com/openai/v1
       api-key: ${GROQ_API_KEY:}
+    fake-down: # nothing listens on this port. We use it to test failover.
+      base-url: http://localhost:8099/v1
+      api-key: not-needed
   models:                                       # name = what apps send. upstream-model = what the provider gets.
     - { name: fake-chat,    provider: fake,   upstream-model: fake-chat }
     - { name: gemini-lite,  provider: gemini, upstream-model: gemini-3.1-flash-lite }
     - { name: gemini-flash, provider: gemini, upstream-model: gemini-3.8-flash }
     - { name: gpt-oss,      provider: groq,   upstream-model: openai/gpt-oss-20b }
+    - { name: gemini-embed, provider: gemini, upstream-model: gemini-embedding-001 }
+    - { name: fake-strong,  provider: fake,   upstream-model: fake-strong }
+    - { name: fake-embed,   provider: fake,   upstream-model: fake-embed }
+    - { name: fake-safe,    provider: fake-down, upstream-model: fake-down }
 
+  routing:
+    stream-start-timeout: 10s                   # no first byte after 10 seconds: try the next provider
+    stream-silence-timeout: 20s                 # silent in the middle of an answer: give up
+    fallbacks:                                  # if the first model fails, try these, in this order
+      gemini-lite: [gpt-oss]
+      gemini-flash: [gpt-oss]
+      gpt-oss: [gemini-lite]
+      fake-safe: [fake-chat]
+    smart:                                      # Sentinel looks at the prompt and chooses
+      - { name: auto,      easy: gemini-lite, hard: gemini-flash }
+      - { name: auto-fake, easy: fake-chat,   hard: fake-strong }
+
+  cache:
+    min-similarity: 0.80                        # Step 9 shows how to find this number
