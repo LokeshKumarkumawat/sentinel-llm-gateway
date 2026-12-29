@@ -16,6 +16,10 @@ import com.bytebyteboot.sentinel.usage.UsageEvent;
 import com.bytebyteboot.sentinel.usage.UsagePublisher;
 import com.bytebyteboot.sentinel.guard.PromptGuard;
 import com.bytebyteboot.sentinel.privacy.Mask;
+import com.bytebyteboot.sentinel.usage.Usage;
+import com.bytebyteboot.sentinel.provider.ModelRoute;
+import com.bytebyteboot.sentinel.cache.CacheReply;
+import com.bytebyteboot.sentinel.cache.SemanticCache;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -34,18 +38,22 @@ public class GatewayController {
     private final ChatRequestParser parser;
     private final Router router;
     private final PromptGuard guard;
+    private final SemanticCache cache;
+    private final CacheReply cacheReply;
     private final AdmissionService admission;
     private final ChatProxy proxy;
     private final UsagePublisher usage;
     private final int maxBodyBytes;
 
     public GatewayController(ApiKeyService apiKeys, ChatRequestParser parser, Router router,
-                             PromptGuard guard, AdmissionService admission, ChatProxy proxy, UsagePublisher usage,
+                             PromptGuard guard, SemanticCache cache, CacheReply cacheReply, AdmissionService admission, ChatProxy proxy, UsagePublisher usage,
                              SentinelProperties config) {
         this.apiKeys = apiKeys;
         this.parser = parser;
         this.router = router;
         this.guard = guard;
+        this.cache = cache;
+        this.cacheReply = cacheReply;
         this.admission = admission;
         this.proxy = proxy;
         this.usage = usage;
@@ -59,22 +67,39 @@ public class GatewayController {
         response.setHeader("X-Request-Id", requestId.toString());
 
         Caller caller = apiKeys.authenticate(request.getHeader("Authorization"));     // 1. who are you?
-        ChatRequest chat = parser.parse(readBody(request));                           // 2. is the request fine?
+        ChatRequest chat = parser.parse(readBody(request, maxBodyBytes));             // 2. is the request fine?
         Plan plan = router.plan(chat);                                                // 3. where can it go?
         Mask mask = guard.check(caller, requestId, chat);                             // 4. hide personal data
-        Reservation reservation = admission.admit(caller, requestId, chat.worstCaseTokens());   // 5. may it go?
 
         Instant startedAt = Instant.now();
         long start = System.nanoTime();
+        SemanticCache.Key cacheKey = cache.keyFor(caller, chat, mask, request.getHeader("X-Sentinel-Cache"));
+        SemanticCache.Hit hit = cache.find(cacheKey);                                 // 5. do we know the answer?
+        if (hit != null) {
+            admission.admit(caller, requestId, 0);                                    //    0 tokens: only the speed counts
+            cacheReply.send(hit, requestId, chat, response);
+            Served fromCache = new Served(new CallResult(CallResult.Status.OK, Usage.NONE, null),
+                    new ModelRoute(hit.provider(), "", "", hit.model()), false);
+            usage.publish(event(requestId, startedAt, caller, request, chat, fromCache, millisSince(start),
+                    new Details(chat.model(), "cache", false, 0, true, hit.inputTokens(), hit.outputTokens())));
+            return;
+        }
+        response.setHeader("X-Sentinel-Cache", cacheKey == null ? "skip" : "miss");
+        Reservation reservation = admission.admit(caller, requestId, chat.worstCaseTokens());   // 6. may it go?
+
         Served served = new Served(CallResult.PROVIDER_FAILED, plan.routes().getFirst(), false);
         try {
-            served = proxy.call(plan, chat, mask, response);                          // 6. call, switch if needed, stream
-        } finally {                                                                   // 7. always settle and report
-            int latencyMs = (int) ((System.nanoTime() - start) / 1_000_000);
+            served = proxy.call(plan, chat, mask, response);                          // 7. call, switch if needed, stream
+        } finally {                                                                   // 8. always settle and report
             admission.settle(reservation, served.call().usage().total());
-            usage.publish(event(requestId, startedAt, caller, request, chat, served, latencyMs,
+            usage.publish(event(requestId, startedAt, caller, request, chat, served, millisSince(start),
                     new Details(chat.model(), plan.reason(), served.switched(), mask.size(), false, 0, 0)));
         }
+        cache.save(cacheKey, served.call(), served.route());                          // 9. remember a good answer
+    }
+
+    static int millisSince(long start) {
+        return (int) ((System.nanoTime() - start) / 1_000_000);
     }
 
     private static UsageEvent event(UUID requestId, Instant startedAt, Caller caller, HttpServletRequest request,
@@ -96,7 +121,7 @@ public class GatewayController {
         return Map.of("object", "list", "data", list);
     }
 
-    private byte[] readBody(HttpServletRequest request) throws IOException {
+    static byte[] readBody(HttpServletRequest request, int maxBodyBytes) throws IOException {
         byte[] body = request.getInputStream().readNBytes(maxBodyBytes + 1);
         if (body.length > maxBodyBytes) {
             throw new GatewayException(413, "body_too_large", "The request is larger than " + maxBodyBytes + " bytes.");
@@ -105,7 +130,7 @@ public class GatewayController {
     }
 
     /** Which feature of the app made this call. Only short, simple names, because it goes into reports. */
-    private static String feature(HttpServletRequest request) {
+    static String feature(HttpServletRequest request) {
         String feature = request.getHeader("X-Sentinel-Feature");
         return feature != null && feature.matches("[a-zA-Z0-9_-]{1,50}") ? feature : "default";
     }

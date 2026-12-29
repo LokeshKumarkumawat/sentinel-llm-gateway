@@ -1,0 +1,81 @@
+# SAME = one answer fits both questions.   DIFFERENT = they look alike but need different answers.
+SAME | How do I reset my password? | How can I reset my password?
+SAME | How do I reset my password? | I forgot my password. How do I set a new one?
+SAME | What is your refund policy? | Can you explain your refund policy?
+SAME | What is your refund policy? | How do refunds work?
+SAME | How long does delivery take? | What is the delivery time?
+SAME | How long does delivery take? | When will my order arrive after I buy it?
+SAME | How do I cancel my order? | What are the steps to cancel an order?
+SAME | How do I cancel my order? | I want to cancel my order, what should I do?
+SAME | Do you ship to Nepal? | Is shipping to Nepal available?
+SAME | Which payment methods do you accept? | What payment methods are supported?
+SAME | Which payment methods do you accept? | How can I pay?
+SAME | How do I change my delivery address? | How can I update the delivery address?
+SAME | Where can I download my invoice? | How do I download the invoice?
+SAME | Is there a mobile app? | Do you have a mobile app?
+SAME | How do I contact support? | How can I reach customer support?
+SAME | What are your opening hours? | When are you open?
+SAME | How do I delete my account? | What is the way to delete my account?
+SAME | Can I return a damaged product? | My product arrived damaged, can I return it?
+SAME | How do I track my order? | Where can I track my order?
+SAME | What is the warranty period? | How long is the warranty?
+SAME | How do I apply a coupon code? | Where do I enter a coupon code?
+SAME | Explain what Kafka is in simple words. | Explain Kafka in simple words.
+SAME | How do I create a Kubernetes namespace? | What is the command to create a namespace in Kubernetes?
+SAME | What is a circuit breaker in microservices? | Explain the circuit breaker pattern in microservices.
+SAME | How do I turn on two-factor login? | How can I enable two-factor login?
+DIFFERENT | How do I enable notifications? | How do I disable notifications?
+DIFFERENT | How do I turn on two-factor login? | How do I turn off two-factor login?
+DIFFERENT | Can I return a product after 7 days? | Can I return a product after 70 days?
+DIFFERENT | What is the fee for a transfer of 1000 rupees? | What is the fee for a transfer of 100000 rupees?
+DIFFERENT | Do you ship to Nepal? | Do you ship to Japan?
+DIFFERENT | What is the capital of France? | What is the capital of Spain?
+DIFFERENT | How do I cancel my order? | How do I cancel my subscription?
+DIFFERENT | How do I cancel my order? | How do I place an order?
+DIFFERENT | How do I increase my credit limit? | How do I decrease my credit limit?
+DIFFERENT | Is this medicine safe before food? | Is this medicine safe after food?
+DIFFERENT | Which products can be returned? | Which products cannot be returned?
+DIFFERENT | How do I convert USD to INR? | How do I convert INR to USD?
+DIFFERENT | How do I upgrade from Java 17 to Java 21? | How do I upgrade from Java 8 to Java 17?
+DIFFERENT | How do I add a user to my team? | How do I remove a user from my team?
+DIFFERENT | What are the benefits of the gold plan? | What are the benefits of the silver plan?
+DIFFERENT | How do I start a Kafka broker? | How do I stop a Kafka broker?
+DIFFERENT | What is the minimum age to open an account? | What is the maximum age to open an account?
+DIFFERENT | How do I export data to CSV? | How do I import data from CSV?
+DIFFERENT | Is delivery free for members? | Is delivery free for non-members?
+DIFFERENT | How do I change my email address? | How do I change my delivery address?
+DIFFERENT | How do I create a Kubernetes namespace? | How do I delete a Kubernetes namespace?
+DIFFERENT | Can I pay with a credit card? | Can I pay with a debit card?
+DIFFERENT | What is the interest rate for a home loan? | What is the interest rate for a car loan?
+DIFFERENT | Who can see my profile? | Who can edit my profile?
+DIFFERENT | When does the sale start? | When does the sale end?
+DIFFERENT | What is my address? | What is your address?
+DIFFERENT | Should I upgrade to Java 21? | Can I upgrade to Java 21?
+DIFFERENT | What is a refund? | How do I refund?
+DIFFERENT | How do I move data from Postgres to MySQL? | How do I move data from MySQL to Postgres?
+DIFFERENT | Can I return a product? | Can I return a used product?
+DIFFERENT | How much is the premium plan? | How long is the premium plan?
+DIFFERENT | Is parking free on Sunday? | Is parking free on Monday?
+DIFFERENT | Who approves leave requests? | How are leave requests approved?
+DIFFERENT | When do I pay the bill? | Where do I pay the bill?
+DIFFERENT | Why was my payment declined? | Was my payment declined?
+DIFFERENT | Do I need a visa for Germany? | Do I need a visa for Greece?
+DIFFERENT | Is the shop open today? | Is the shop open tomorrow?
+DIFFERENT | How do I log in? | How do I log out?
+DIFFERENT | What happens if I pay early? | What happens if I pay late?
+DIFFERENT | How do I scale up a deployment? | How do I scale down a deployment?
+DIFFERENT | Can children use this medicine? | Can adults use this medicine?
+DIFFERENT | Can I take this with alcohol? | Can I take this without alcohol?
+DIFFERENT | Is version 2.1 supported? | Is version 2.10 supported?
+DIFFERENT | How do I read a file in Java? | How do I write a file in Java?
+DIFFERENT | What is the limit per day? | What is the limit per month?
+DIFFERENT | Show orders above 500 rupees | Show orders below 500 rupees
+DIFFERENT | Does the plan include calls? | Does the plan exclude calls?
+DIFFERENT | How do I give access to a user? | How do I take access from a user?
+DIFFERENT | Can a manager approve my request? | Can I approve my manager request?
+DIFFERENT | How do I open an account? | How do I close an account?
+DIFFERENT | What are the pros of Kafka? | What are the cons of Kafka?
+DIFFERENT | Is it legal to record calls in India? | Is it illegal to record calls in India?
+DIFFERENT | Do you offer discounts for students? | Do you offer discounts for teachers?
+DIFFERENT | How do I add a card? | How do I add a second card?
+DIFFERENT | What did you say about refunds? | What is the rule about refunds?
