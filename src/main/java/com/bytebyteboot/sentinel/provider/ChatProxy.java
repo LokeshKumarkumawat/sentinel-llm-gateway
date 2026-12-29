@@ -5,6 +5,7 @@ import com.bytebyteboot.sentinel.api.exception.GatewayException;
 import com.bytebyteboot.sentinel.provider.CallResult.Status;
 import com.bytebyteboot.sentinel.usage.TokenCounter;
 import com.bytebyteboot.sentinel.usage.Usage;
+import com.bytebyteboot.sentinel.routing.Plan;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,27 +14,38 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** One provider call from start to end, streamed or not. */
+/** One AI call from start to end, streamed or not. */
 @Component
 public class ChatProxy {
 
-    private final ProviderClient provider;
+    private final FailoverClient providers;
     private final StreamRelay relay;
     private final JsonMapper json;
 
-    public ChatProxy(ProviderClient provider, StreamRelay relay, JsonMapper json) {
-        this.provider = provider;
+    public ChatProxy(FailoverClient providers, StreamRelay relay, JsonMapper json) {
+        this.providers = providers;
         this.relay = relay;
         this.json = json;
     }
 
-    public CallResult call(ModelRoute route, ChatRequest chat, HttpServletResponse response) throws IOException {
-        chat.body().put("model", route.upstreamModel());
-        byte[] body = json.writeValueAsBytes(chat.body());
+    public Served call(Plan plan, ChatRequest chat, HttpServletResponse response) throws IOException {
         long start = System.nanoTime();
-        try (InputStream answer = provider.send(route, body, chat.stream())) {
-            return chat.stream() ? stream(answer, chat, response, start) : whole(answer, chat, response);
+        FailoverClient.Opened opened = providers.open(plan.routes(), "/chat/completions",
+                route -> bodyFor(route, chat), chat.stream());
+        response.setHeader("X-Sentinel-Model", opened.route().upstreamModel());
+        try (InputStream answer = opened.body()) {
+            CallResult result = chat.stream() ? stream(answer, chat, response, start) : whole(answer, chat, response);
+            if (result.status() == Status.STREAM_BROKEN) {
+                providers.reportBroken(opened.route());
+            }
+            return new Served(result, opened.route(), opened.switched());
         }
+    }
+
+    /** Only the model name is different for each provider. */
+    private byte[] bodyFor(ModelRoute route, ChatRequest chat) {
+        chat.body().put("model", route.upstreamModel());
+        return json.writeValueAsBytes(chat.body());
     }
 
     private CallResult stream(InputStream answer, ChatRequest chat, HttpServletResponse response, long start)

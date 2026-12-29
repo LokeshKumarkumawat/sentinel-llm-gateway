@@ -5,6 +5,9 @@ import com.bytebyteboot.sentinel.auth.Caller;
 import com.bytebyteboot.sentinel.config.SentinelProperties;
 import com.bytebyteboot.sentinel.usage.BudgetAlert;
 import com.bytebyteboot.sentinel.usage.UsagePublisher;
+import com.bytebyteboot.sentinel.provider.Breakers;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import java.time.Duration;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
@@ -34,12 +37,15 @@ public class AdmissionService {
     private final StringRedisTemplate redis;
     private final UsagePublisher publisher;
     private final int pods;
+    private final CircuitBreaker redisBreaker;
     private final LocalLimiter localLimiter = new LocalLimiter(System::currentTimeMillis);
 
-    public AdmissionService(StringRedisTemplate redis, UsagePublisher publisher, SentinelProperties config) {
+    public AdmissionService(StringRedisTemplate redis, UsagePublisher publisher, SentinelProperties config,
+                            Breakers breakers) {
         this.redis = redis;
         this.publisher = publisher;
         this.pods = Math.max(1, config.expectedPods());
+        this.redisBreaker = breakers.of("redis");
     }
 
     public Reservation admit(Caller caller, UUID requestId, long tokens) {
@@ -54,11 +60,13 @@ public class AdmissionService {
 
         List<?> answer;
         try {
-            answer = redis.execute(admitScript, List.of(app + "rate", teamUsed, appUsed, reservation),
-                    String.valueOf(caller.requestsPerMinute()), String.valueOf(caller.burst()),
-                    String.valueOf(caller.teamTokenLimit()), String.valueOf(caller.appTokenLimit()),
-                    String.valueOf(tokens), KEEP_MONTH, KEEP_RESERVATION);
-        } catch (DataAccessException e) {
+            // When Redis is known to be down, the breaker says no at once. Nobody waits 250 ms for nothing.
+            answer = redisBreaker.executeSupplier(() ->
+                    redis.execute(admitScript, List.of(app + "rate", teamUsed, appUsed, reservation),
+                            String.valueOf(caller.requestsPerMinute()), String.valueOf(caller.burst()),
+                            String.valueOf(caller.teamTokenLimit()), String.valueOf(caller.appTokenLimit()),
+                            String.valueOf(tokens), KEEP_MONTH, KEEP_RESERVATION));
+        } catch (DataAccessException | CallNotPermittedException e) {
             return admitWithoutRedis(caller, month, e);
         }
 
@@ -78,7 +86,7 @@ public class AdmissionService {
                 team + "alert:" + month, app + "alert:" + month));
     }
 
-    private Reservation admitWithoutRedis(Caller caller, String month, DataAccessException e) {
+    private Reservation admitWithoutRedis(Caller caller, String month, RuntimeException e) {
         log.error("REDIS DOWN: team={} policy={} cause={}", caller.teamName(),
                 caller.allowWhenRedisIsDown() ? "OPEN" : "CLOSED", e.getMessage());
         if (!caller.allowWhenRedisIsDown()) {
@@ -101,8 +109,9 @@ public class AdmissionService {
         }
         Caller caller = reservation.caller();
         try {
-            List<?> answer = redis.execute(settleScript, reservation.settleKeys(), String.valueOf(realTokens),
-                    String.valueOf(caller.teamTokenLimit()), String.valueOf(caller.appTokenLimit()), KEEP_MONTH);
+            List<?> answer = redisBreaker.executeSupplier(() ->
+                    redis.execute(settleScript, reservation.settleKeys(), String.valueOf(realTokens),
+                            String.valueOf(caller.teamTokenLimit()), String.valueOf(caller.appTokenLimit()), KEEP_MONTH));
             if (number(answer, 3) == 1) {
                 publisher.publish(new BudgetAlert("TEAM", caller.teamId(), reservation.month(),
                         number(answer, 1), caller.teamTokenLimit()));
@@ -111,7 +120,7 @@ public class AdmissionService {
                 publisher.publish(new BudgetAlert("APP", caller.appId(), reservation.month(),
                         number(answer, 2), caller.appTokenLimit()));
             }
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | CallNotPermittedException e) {
             log.error("Could not settle a reservation for team={}. The counter is now a little too high.",
                     caller.teamName(), e);
         }
@@ -121,4 +130,3 @@ public class AdmissionService {
         return ((Number) answer.get(index)).longValue();
     }
 }
-

@@ -9,7 +9,9 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-
+import com.bytebyteboot.sentinel.routing.RoutingProperties;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import com.bytebyteboot.sentinel.api.exception.GatewayException;
 import com.bytebyteboot.sentinel.config.SentinelProperties;
 import org.slf4j.Logger;
@@ -19,7 +21,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Sends one chat request to a provider. All our providers speak the OpenAI format. */
+/** Sends one request to a provider. All our providers speak the OpenAI format. */
 @Component
 public class ProviderClient {
 
@@ -32,25 +34,44 @@ public class ProviderClient {
             .build();
 
     private final JsonMapper json;
-    private final Duration timeout;
+    private final Duration wholeAnswerTimeout;
+    private final RoutingProperties routing;
 
-    public ProviderClient(JsonMapper json, SentinelProperties config) {
+    public ProviderClient(JsonMapper json, SentinelProperties config, RoutingProperties routing) {
         this.json = json;
-        this.timeout = config.providerTimeout();
+        this.wholeAnswerTimeout = config.providerTimeout();
+        this.routing = routing;
     }
 
-    /** Returns when the response headers arrive. The body is still open, so the caller must close it. */
-    public InputStream send(ModelRoute route, byte[] body, boolean stream) throws IOException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(route.baseUrl() + "/chat/completions"))
-                .timeout(timeout)
+    /**
+     * Normal call: returns when the whole answer is here. Stream: returns when the first byte is here.
+     * Until then nothing went to the app, so another provider can still take over.
+     */
+    public InputStream open(ModelRoute route, String path, byte[] body, boolean stream) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(route.baseUrl() + path))
+                .timeout(stream ? routing.streamStartTimeout() : wholeAnswerTimeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", stream ? "text/event-stream" : "application/json")
                 .header("Authorization", "Bearer " + route.apiKey())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
-        HttpResponse<InputStream> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            if (response.statusCode() != 200) {
+                throw failure(route, response);
+            }
+            if (!stream) {
+                try (InputStream in = new StallGuard(response.body(), wholeAnswerTimeout)) {
+                    return new ByteArrayInputStream(in.readAllBytes());
+                }
+            }
+            InputStream in = new BufferedInputStream(new StallGuard(response.body(), routing.streamSilenceTimeout()));
+            in.mark(1);
+            if (in.read() < 0) {
+                throw new IOException("The stream is empty");
+            }
+            in.reset();
+            return in;
         } catch (HttpTimeoutException e) {
             throw new GatewayException(504, "provider_timeout", "The AI provider took too long to answer.");
         } catch (IOException e) {
@@ -60,10 +81,6 @@ public class ProviderClient {
             Thread.currentThread().interrupt();
             throw new GatewayException(503, "shutting_down", "The gateway is stopping.");
         }
-        if (response.statusCode() != 200) {
-            throw failure(route, response);
-        }
-        return response.body();
     }
 
     private GatewayException failure(ModelRoute route, HttpResponse<InputStream> response) throws IOException {
