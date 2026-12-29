@@ -6,6 +6,8 @@ import com.bytebyteboot.sentinel.provider.CallResult.Status;
 import com.bytebyteboot.sentinel.usage.TokenCounter;
 import com.bytebyteboot.sentinel.usage.Usage;
 import com.bytebyteboot.sentinel.routing.Plan;
+import com.bytebyteboot.sentinel.privacy.Mask;
+import com.bytebyteboot.sentinel.privacy.PiiMasker;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,21 +22,25 @@ public class ChatProxy {
 
     private final FailoverClient providers;
     private final StreamRelay relay;
+    private final PiiMasker masker;
     private final JsonMapper json;
 
-    public ChatProxy(FailoverClient providers, StreamRelay relay, JsonMapper json) {
+    public ChatProxy(FailoverClient providers, StreamRelay relay, PiiMasker masker, JsonMapper json) {
         this.providers = providers;
         this.relay = relay;
+        this.masker = masker;
         this.json = json;
     }
 
-    public Served call(Plan plan, ChatRequest chat, HttpServletResponse response) throws IOException {
+    public Served call(Plan plan, ChatRequest chat, Mask mask, HttpServletResponse response) throws IOException {
         long start = System.nanoTime();
         FailoverClient.Opened opened = providers.open(plan.routes(), "/chat/completions",
                 route -> bodyFor(route, chat), chat.stream());
         response.setHeader("X-Sentinel-Model", opened.route().upstreamModel());
         try (InputStream answer = opened.body()) {
-            CallResult result = chat.stream() ? stream(answer, chat, response, start) : whole(answer, chat, response);
+            CallResult result = chat.stream()
+                    ? stream(answer, chat, mask, response, start)
+                    : whole(answer, chat, mask, response);
             if (result.status() == Status.STREAM_BROKEN) {
                 providers.reportBroken(opened.route());
             }
@@ -48,16 +54,18 @@ public class ChatProxy {
         return json.writeValueAsBytes(chat.body());
     }
 
-    private CallResult stream(InputStream answer, ChatRequest chat, HttpServletResponse response, long start)
+    private CallResult stream(InputStream answer, ChatRequest chat, Mask mask, HttpServletResponse response, long start)
             throws IOException {
         response.setStatus(200);
         response.setContentType("text/event-stream;charset=UTF-8");
         response.setHeader("Cache-Control", "no-cache");
         response.setHeader("X-Accel-Buffering", "no");       // tells nginx not to collect the stream
-        return relay.relay(answer, response.getOutputStream(), chat.estimatedInputTokens(), chat.appWantsUsage(), start);
+        return relay.relay(answer, response.getOutputStream(), chat.estimatedInputTokens(), chat.appWantsUsage(),
+                mask, start);
     }
 
-    private CallResult whole(InputStream answer, ChatRequest chat, HttpServletResponse response) throws IOException {
+    private CallResult whole(InputStream answer, ChatRequest chat, Mask mask, HttpServletResponse response)
+            throws IOException {
         byte[] bytes;
         JsonNode reply;
         try {
@@ -66,10 +74,15 @@ public class ChatProxy {
         } catch (IOException | JacksonException e) {
             throw new GatewayException(502, "provider_error", "The AI provider sent a broken answer.");
         }
+        JsonNode choice = reply.path("choices").path(0);
+        String text = choice.path("message").path("content").asString("");
         Usage usage = Usage.from(reply.get("usage"));
         if (usage == null) {
-            String text = reply.path("choices").path(0).path("message").path("content").asString("");
             usage = new Usage(chat.estimatedInputTokens(), TokenCounter.estimate(text), true);
+        }
+        if (!mask.isEmpty()) {
+            masker.restore(reply, mask);
+            bytes = json.writeValueAsBytes(reply);
         }
         response.setStatus(200);
         response.setContentType("application/json;charset=UTF-8");
@@ -80,7 +93,7 @@ public class ChatProxy {
         } catch (IOException e) {
             return new CallResult(Status.APP_LEFT, usage, null);
         }
-        return new CallResult(Status.OK, usage, null);
+        boolean complete = choice.path("finish_reason").asString("").equals("stop") && !choice.path("message").has("tool_calls");
+        return new CallResult(Status.OK, usage, null, complete ? text : null);
     }
 }
-

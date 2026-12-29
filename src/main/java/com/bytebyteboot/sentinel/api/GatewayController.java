@@ -14,6 +14,8 @@ import com.bytebyteboot.sentinel.routing.Router;
 import com.bytebyteboot.sentinel.usage.UsageEvent.Details;
 import com.bytebyteboot.sentinel.usage.UsageEvent;
 import com.bytebyteboot.sentinel.usage.UsagePublisher;
+import com.bytebyteboot.sentinel.guard.PromptGuard;
+import com.bytebyteboot.sentinel.privacy.Mask;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -31,17 +33,19 @@ public class GatewayController {
     private final ApiKeyService apiKeys;
     private final ChatRequestParser parser;
     private final Router router;
+    private final PromptGuard guard;
     private final AdmissionService admission;
     private final ChatProxy proxy;
     private final UsagePublisher usage;
     private final int maxBodyBytes;
 
     public GatewayController(ApiKeyService apiKeys, ChatRequestParser parser, Router router,
-                             AdmissionService admission, ChatProxy proxy, UsagePublisher usage,
+                             PromptGuard guard, AdmissionService admission, ChatProxy proxy, UsagePublisher usage,
                              SentinelProperties config) {
         this.apiKeys = apiKeys;
         this.parser = parser;
         this.router = router;
+        this.guard = guard;
         this.admission = admission;
         this.proxy = proxy;
         this.usage = usage;
@@ -57,18 +61,19 @@ public class GatewayController {
         Caller caller = apiKeys.authenticate(request.getHeader("Authorization"));     // 1. who are you?
         ChatRequest chat = parser.parse(readBody(request));                           // 2. is the request fine?
         Plan plan = router.plan(chat);                                                // 3. where can it go?
-        Reservation reservation = admission.admit(caller, requestId, chat.worstCaseTokens());   // 4. may it go?
+        Mask mask = guard.check(caller, requestId, chat);                             // 4. hide personal data
+        Reservation reservation = admission.admit(caller, requestId, chat.worstCaseTokens());   // 5. may it go?
 
         Instant startedAt = Instant.now();
         long start = System.nanoTime();
         Served served = new Served(CallResult.PROVIDER_FAILED, plan.routes().getFirst(), false);
         try {
-            served = proxy.call(plan, chat, response);                                // 5. call, switch if needed, stream
-        } finally {                                                                   // 6. always settle and report
+            served = proxy.call(plan, chat, mask, response);                          // 6. call, switch if needed, stream
+        } finally {                                                                   // 7. always settle and report
             int latencyMs = (int) ((System.nanoTime() - start) / 1_000_000);
             admission.settle(reservation, served.call().usage().total());
             usage.publish(event(requestId, startedAt, caller, request, chat, served, latencyMs,
-                    new Details(chat.model(), plan.reason(), served.switched(), 0, false, 0, 0)));
+                    new Details(chat.model(), plan.reason(), served.switched(), mask.size(), false, 0, 0)));
         }
     }
 
