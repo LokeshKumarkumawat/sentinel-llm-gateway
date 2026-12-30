@@ -36,6 +36,7 @@ public class ChatProxy {
         long start = System.nanoTime();
         FailoverClient.Opened opened = providers.open(plan.routes(), "/chat/completions",
                 route -> bodyFor(route, chat), chat.stream());
+        long providerNanos = System.nanoTime() - start;                  // a normal answer is complete here
         response.setHeader("X-Sentinel-Model", opened.route().upstreamModel());
         try (InputStream answer = opened.body()) {
             CallResult result = chat.stream()
@@ -44,7 +45,10 @@ public class ChatProxy {
             if (result.status() == Status.STREAM_BROKEN) {
                 providers.reportBroken(opened.route());
             }
-            return new Served(result, opened.route(), opened.switched());
+            if (chat.stream()) {
+                providerNanos = System.nanoTime() - start;               // a stream is complete only now
+            }
+            return new Served(result, opened.route(), opened.switched(), providerNanos);
         }
     }
 

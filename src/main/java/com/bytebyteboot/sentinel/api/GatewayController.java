@@ -20,6 +20,7 @@ import com.bytebyteboot.sentinel.usage.Usage;
 import com.bytebyteboot.sentinel.provider.ModelRoute;
 import com.bytebyteboot.sentinel.cache.CacheReply;
 import com.bytebyteboot.sentinel.cache.SemanticCache;
+import com.bytebyteboot.sentinel.metrics.GatewayMetrics;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -43,11 +44,12 @@ public class GatewayController {
     private final AdmissionService admission;
     private final ChatProxy proxy;
     private final UsagePublisher usage;
+    private final GatewayMetrics metrics;
     private final int maxBodyBytes;
 
     public GatewayController(ApiKeyService apiKeys, ChatRequestParser parser, Router router,
                              PromptGuard guard, SemanticCache cache, CacheReply cacheReply, AdmissionService admission, ChatProxy proxy, UsagePublisher usage,
-                             SentinelProperties config) {
+                             GatewayMetrics metrics, SentinelProperties config) {
         this.apiKeys = apiKeys;
         this.parser = parser;
         this.router = router;
@@ -57,6 +59,7 @@ public class GatewayController {
         this.admission = admission;
         this.proxy = proxy;
         this.usage = usage;
+        this.metrics = metrics;
         this.maxBodyBytes = config.maxBodyBytes();
     }
 
@@ -65,37 +68,42 @@ public class GatewayController {
         // We make the id ourselves. If the app could choose it, it could send the same id twice and pay once.
         UUID requestId = UUID.randomUUID();
         response.setHeader("X-Request-Id", requestId.toString());
-
-        Caller caller = apiKeys.authenticate(request.getHeader("Authorization"));     // 1. who are you?
-        ChatRequest chat = parser.parse(readBody(request, maxBodyBytes));             // 2. is the request fine?
-        Plan plan = router.plan(chat);                                                // 3. where can it go?
-        Mask mask = guard.check(caller, requestId, chat);                             // 4. hide personal data
-
         Instant startedAt = Instant.now();
         long start = System.nanoTime();
-        SemanticCache.Key cacheKey = cache.keyFor(caller, chat, mask, request.getHeader("X-Sentinel-Cache"));
-        SemanticCache.Hit hit = cache.find(cacheKey);                                 // 5. do we know the answer?
+
+        // metrics.stage measures each step. The same line makes a metric for Prometheus and a span for the trace.
+        Caller caller = metrics.stage("key", () -> apiKeys.authenticate(request.getHeader("Authorization")));   // 1. who are you?
+        ChatRequest chat = metrics.stage("parse", () -> parser.parse(readBody(request, maxBodyBytes)));         // 2. is it fine?
+        Plan plan = metrics.stage("route", () -> router.plan(chat));                                            // 3. where can it go?
+        Mask mask = metrics.stage("guard", () -> guard.check(caller, requestId, chat));                         // 4. hide personal data
+
+        SemanticCache.Key cacheKey = metrics.stage("embed",
+                () -> cache.keyFor(caller, chat, mask, request.getHeader("X-Sentinel-Cache")));
+        SemanticCache.Hit hit = metrics.stage("cache", () -> cache.find(cacheKey));                             // 5. do we know the answer?
         if (hit != null) {
-            admission.admit(caller, requestId, 0);                                    //    0 tokens: only the speed counts
+            metrics.stage("gate", () -> admission.admit(caller, requestId, 0));                                 //    0 tokens: only the speed counts
             cacheReply.send(hit, requestId, chat, response);
             Served fromCache = new Served(new CallResult(CallResult.Status.OK, Usage.NONE, null),
                     new ModelRoute(hit.provider(), "", "", hit.model()), false);
+            metrics.finished(fromCache, true, System.nanoTime() - start);
             usage.publish(event(requestId, startedAt, caller, request, chat, fromCache, millisSince(start),
                     new Details(chat.model(), "cache", false, 0, true, hit.inputTokens(), hit.outputTokens())));
             return;
         }
         response.setHeader("X-Sentinel-Cache", cacheKey == null ? "skip" : "miss");
-        Reservation reservation = admission.admit(caller, requestId, chat.worstCaseTokens());   // 6. may it go?
+        Reservation reservation = metrics.stage("gate",
+                () -> admission.admit(caller, requestId, chat.worstCaseTokens()));                              // 6. may it go?
 
         Served served = new Served(CallResult.PROVIDER_FAILED, plan.routes().getFirst(), false);
         try {
-            served = proxy.call(plan, chat, mask, response);                          // 7. call, switch if needed, stream
-        } finally {                                                                   // 8. always settle and report
+            served = metrics.stage("provider", () -> proxy.call(plan, chat, mask, response));                   // 7. call, switch, stream
+        } finally {                                                                                             // 8. always settle and report
+            metrics.finished(served, false, System.nanoTime() - start);
             admission.settle(reservation, served.call().usage().total());
             usage.publish(event(requestId, startedAt, caller, request, chat, served, millisSince(start),
                     new Details(chat.model(), plan.reason(), served.switched(), mask.size(), false, 0, 0)));
         }
-        cache.save(cacheKey, served.call(), served.route());                          // 9. remember a good answer
+        cache.save(cacheKey, served.call(), served.route());                                                    // 9. remember a good answer
     }
 
     static int millisSince(long start) {
