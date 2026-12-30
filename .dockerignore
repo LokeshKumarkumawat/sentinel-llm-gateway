@@ -1,0 +1,7 @@
+# Everything stays out, except what the build needs. So a secret can never slip into the image.
+*
+!.mvn
+!mvnw
+!pom.xml
+!src
+src/test
