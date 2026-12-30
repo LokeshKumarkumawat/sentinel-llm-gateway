@@ -1,0 +1,105 @@
+{{- define "sentinel.deployment" -}}
+  {{- $root := .root -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sentinel-{{ .role }}
+  labels: { app: sentinel, role: {{ .role }} }
+spec:
+  {{- if eq .role "worker" }}
+  replicas: 1
+  {{- end }}
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }        # first the new pod is ready, then the old one goes
+  selector:
+    matchLabels: { app: sentinel, role: {{ .role }} }
+  template:
+    metadata:
+      labels: { app: sentinel, role: {{ .role }} }
+      annotations:
+        checksum/config: {{ include (print $root.Template.BasePath "/config.yaml") $root | sha256sum }}   # new settings, new pods
+    spec:
+      {{- include "pod.security" (dict "user" 10001) | nindent 6 }}
+      terminationGracePeriodSeconds: 90                       # a running stream may finish
+      containers:
+        - name: sentinel
+          image: "{{ $root.Values.image.repository }}:{{ required "Set image.tag, for example --set image.tag=3f2a91c" $root.Values.image.tag }}"
+          {{- include "container.security" dict | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: manage, containerPort: 8081 }
+          env:
+            - { name: POSTGRES_HOST, value: {{ $root.Values.data.postgresHost | quote }} }
+            - { name: REDIS_HOST, value: {{ $root.Values.data.redisHost | quote }} }
+            - { name: REDIS_PORT, value: {{ $root.Values.data.redisPort | quote }} }
+            - { name: KAFKA_SERVERS, value: {{ $root.Values.data.kafkaServers | quote }} }
+            - { name: SENTINEL_WORKER_ENABLED, value: {{ eq .role "worker" | quote }} }
+            - { name: SPRING_CONFIG_ADDITIONALLOCATION, value: "file:/config/" }
+            - { name: TRACE_SHARE, value: {{ ternary $root.Values.observe.traceShare "0" $root.Values.observe.jaeger | quote }} }
+            - { name: TRACES_URL, value: "http://jaeger:4318/v1/traces" }
+            {{- range list "POSTGRES_PASSWORD" "SENTINEL_ADMIN_TOKEN" "SENTINEL_AUDIT_KEY" }}
+            {{- include "secret.env" (dict "root" $root "key" .) | nindent 12 }}
+            {{- end }}
+            {{- range list "GEMINI_API_KEY" "GROQ_API_KEY" }}
+            {{- include "secret.env" (dict "root" $root "key" . "optional" true) | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          # Three questions. Has it started? Is it broken for good? May it get calls now?
+          # None of them asks for Redis or Postgres: if they are down, a restart of our pods would only make it worse.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: manage }
+            periodSeconds: 3
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: manage }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: manage }
+            periodSeconds: 3
+          lifecycle:
+            preStop: { sleep: { seconds: 5 } }                # first leave the load balancer, then stop
+          resources: {{- toYaml .settings.resources | nindent 12 }}
+      volumes:
+        - { name: config, configMap: { name: sentinel-config } }
+        - { name: tmp, emptyDir: { sizeLimit: 512Mi } }
+  {{- end -}}
+  {{ include "sentinel.deployment" (dict "root" . "role" "api" "settings" .Values.api) }}
+---
+{{ include "sentinel.deployment" (dict "root" . "role" "worker" "settings" .Values.worker) }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sentinel }
+spec:
+  selector: { app: sentinel, role: api }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+# Without its own address. Prometheus asks the DNS for it and gets the address of every single pod.
+apiVersion: v1
+kind: Service
+metadata: { name: sentinel-metrics }
+spec:
+  clusterIP: None
+  selector: { app: sentinel }
+  ports: [{ name: manage, port: 8081, targetPort: manage }]
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: sentinel-api }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: sentinel-api }
+  minReplicas: {{ .Values.api.minReplicas }}
+  maxReplicas: {{ .Values.api.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 200 } }   # 200% of the request = half a CPU
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: sentinel-api }
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: sentinel, role: api }

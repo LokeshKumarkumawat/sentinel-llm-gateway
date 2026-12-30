@@ -1,0 +1,43 @@
+{{- if .Values.fakeProvider }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: fake-llm-mappings }
+data: {{- (.Files.Glob "files/wiremock/mappings/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: fake-llm-files }
+data: {{- (.Files.Glob "files/wiremock/__files/*").AsConfig | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: fake-llm, labels: { app: fake-llm } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: fake-llm } }
+  template:
+    metadata: { labels: { app: fake-llm } }
+    spec:
+      {{- include "pod.security" (dict "user" 1000) | nindent 6 }}
+      containers:
+        - name: wiremock
+          image: wiremock/wiremock:3.13.1
+          {{- include "container.security" dict | nindent 10 }}
+          args: [--global-response-templating, --disable-banner, --max-request-journal-entries, "200"]
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /__admin/health, port: 8080 } }
+          resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 384Mi } }
+          volumeMounts:
+            - { name: mappings, mountPath: /home/wiremock/mappings, readOnly: true }
+            - { name: files, mountPath: /home/wiremock/__files, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: mappings, configMap: { name: fake-llm-mappings } }
+        - { name: files, configMap: { name: fake-llm-files } }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: fake-llm }
+spec: { selector: { app: fake-llm }, ports: [{ port: 8080 }] }
+  {{- end }}

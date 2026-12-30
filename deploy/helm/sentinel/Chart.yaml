@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sentinel
+description: LLM gateway with everything it needs, small enough for one server
+type: application
+version: 0.3.0
+appVersion: "0.3.0"

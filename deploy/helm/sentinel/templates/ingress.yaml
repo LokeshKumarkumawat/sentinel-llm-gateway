@@ -1,0 +1,20 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sentinel
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.tls.certresolver: {{ .Values.ingress.certResolver }}
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ required "Set ingress.host" .Values.ingress.host }}
+      http:
+        paths:
+          # Only /v1. The admin API and the metrics stay inside.
+          - path: /v1
+            pathType: Prefix
+            backend: { service: { name: sentinel, port: { name: http } } }
+  {{- end }}

@@ -1,0 +1,125 @@
+{{- $root := . }}
+  {{- if .Values.observe.install }}
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: prometheus-config }
+data:
+  prometheus.yml: |
+    global: { scrape_interval: 15s, evaluation_interval: 15s }
+    rule_files: [/etc/prometheus/rules.yml]
+    scrape_configs:
+      - job_name: sentinel
+        metrics_path: /actuator/prometheus
+        dns_sd_configs: [{ names: [sentinel-metrics], type: A, port: 8081 }]
+  {{- (.Files.Glob "files/prometheus/*").AsConfig | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: prometheus, labels: { app: prometheus } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: prometheus } }
+  template:
+    metadata: { labels: { app: prometheus } }
+    spec:
+      {{- include "pod.security" (dict "user" 65534) | nindent 6 }}
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.17.0
+          {{- include "container.security" dict | nindent 10 }}
+          args: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/data, --storage.tsdb.retention.time=2d]
+          ports: [{ containerPort: 9090 }]
+          readinessProbe: { httpGet: { path: /-/ready, port: 9090 } }
+          resources: { requests: { cpu: 50m, memory: 200Mi }, limits: { memory: 400Mi } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/prometheus, readOnly: true }
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: config, configMap: { name: prometheus-config } }
+        - { name: data, emptyDir: { sizeLimit: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: prometheus }
+spec: { selector: { app: prometheus }, ports: [{ port: 9090 }] }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-provisioning }
+data: {{- (.Files.Glob "files/grafana/*").AsConfig | nindent 2 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: grafana-dashboards }
+data: {{- (.Files.Glob "files/dashboards/*").AsConfig | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grafana, labels: { app: grafana } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata: { labels: { app: grafana } }
+    spec:
+      {{- include "pod.security" (dict "user" 472) | nindent 6 }}
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.3.0
+          {{- include "container.security" dict | nindent 10 }}
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }   # no downloads at the start
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: GRAFANA_ADMIN_PASSWORD } }
+            {{- include "secret.env" (dict "root" $root "key" "GRAFANA_DB_PASSWORD") | nindent 12 }}
+          readinessProbe: { httpGet: { path: /api/health, port: 3000 } }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 384Mi } }
+          volumeMounts:
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/datasources, readOnly: true }
+            - { name: provider, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true }
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: data, mountPath: /tmp, subPath: tmp }
+      volumes:
+        - name: provisioning
+          configMap: { name: grafana-provisioning, items: [{ key: postgres.yml, path: postgres.yml }, { key: prometheus.yml, path: prometheus.yml }] }
+        - name: provider
+          configMap: { name: grafana-provisioning, items: [{ key: dashboards.yml, path: dashboards.yml }] }
+        - { name: dashboards, configMap: { name: grafana-dashboards } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: grafana }
+spec: { selector: { app: grafana }, ports: [{ port: 3000 }] }
+  {{- end }}
+  {{- if .Values.observe.jaeger }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: jaeger, labels: { app: jaeger } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: jaeger } }
+  template:
+    metadata: { labels: { app: jaeger } }
+    spec:
+      {{- include "pod.security" (dict "user" 10001) | nindent 6 }}
+      containers:
+        - name: jaeger
+          image: jaegertracing/jaeger:2.23.0
+          {{- include "container.security" dict | nindent 10 }}
+          ports: [{ containerPort: 16686 }, { containerPort: 4318 }]
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 384Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: jaeger }
+spec: { selector: { app: jaeger }, ports: [{ name: web, port: 16686 }, { name: otlp, port: 4318 }] }
+  {{- end }}

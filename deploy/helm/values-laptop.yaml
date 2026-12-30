@@ -1,0 +1,3 @@
+# Kubernetes on your own laptop, with an image that you built yourself.
+image: { repository: sentinel }
+observe: { jaeger: true, traceShare: "1.0" }

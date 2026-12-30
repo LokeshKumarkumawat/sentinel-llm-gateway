@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: sentinel-config }
+data:
+  application.yml: |
+    sentinel:
+      expected-pods: {{ .Values.api.minReplicas }}
+      {{- if .Values.fakeProvider }}
+      providers:
+        fake:
+          base-url: http://fake-llm:8080/v1
+      {{- end }}
+      {{- with .Values.extraConfig }}
+    ---
+    {{- toYaml . | nindent 4 }}
+      {{- end }}

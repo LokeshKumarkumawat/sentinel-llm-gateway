@@ -1,0 +1,38 @@
+image:
+  repository: ghcr.io/your-name/sentinel
+  tag: ""                       # you must set it. Use a git commit, never "latest": then you always know what runs.
+
+secretName: sentinel-secrets    # made by hand, not by Helm. So no secret is ever in Git or in a Helm release.
+
+api:                            # answers the apps
+  minReplicas: 2
+  maxReplicas: 3
+  resources:
+    requests: { cpu: 250m, memory: 700Mi }
+    limits: { memory: 1200Mi }  # no CPU limit on purpose: a limit slows down calls although the CPU is free
+worker:                         # writes bills and the audit log, repairs budgets
+  resources:
+    requests: { cpu: 100m, memory: 600Mi }
+    limits: { memory: 1000Mi }
+
+data:
+  install: true                 # false: use managed services and set the addresses below
+  postgresHost: postgres:5432
+  redisHost: redis
+  redisPort: "6379"
+  kafkaServers: kafka:9092
+  storage: { postgres: 5Gi, redis: 1Gi, kafka: 2Gi }
+
+observe:
+  install: true                 # Prometheus and Grafana
+  jaeger: false                 # traces. Turn it on when you search for a problem.
+  traceShare: "0.05"            # 5 of 100 calls get a trace
+
+fakeProvider: true              # the free provider, for smoke tests in the cluster
+
+ingress:
+  enabled: false                # false: nobody can reach Sentinel from outside
+  host: ""
+  certResolver: le
+
+extraConfig: {}                 # more settings, in the form of application.yml

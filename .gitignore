@@ -33,3 +33,6 @@ build/
 .vscode/
 .env
 .models/
+
+# made by deploy/prepare.sh
+deploy/helm/sentinel/files/

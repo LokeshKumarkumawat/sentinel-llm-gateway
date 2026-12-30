@@ -1,0 +1,72 @@
+# Who may talk to whom. Everything that is not written here is forbidden.
+# An app in this namespace that wants to use Sentinel needs the label  sentinel-client: "true"
+  {{- $api := dict "app" "sentinel" "role" "api" }}
+  {{- $worker := dict "app" "sentinel" "role" "worker" }}
+  {{- $grafana := dict "app" "grafana" }}
+  {{- $prometheus := dict "app" "prometheus" }}
+  {{- $rules := list
+      (dict "to" $api                      "port" 8080 "from" (list (dict "sentinel-client" "true")))
+      (dict "to" (dict "app" "postgres")   "port" 5432 "from" (list $api $worker $grafana))
+      (dict "to" (dict "app" "redis")      "port" 6379 "from" (list $api $worker))
+      (dict "to" (dict "app" "kafka")      "port" 9092 "from" (list $api $worker))
+      (dict "to" (dict "app" "fake-llm")   "port" 8080 "from" (list $api))
+      (dict "to" (dict "app" "jaeger")     "port" 4318 "from" (list $api $worker))
+      (dict "to" $prometheus               "port" 9090 "from" (list $grafana))
+      (dict "to" (dict "app" "sentinel")   "port" 8081 "from" (list $prometheus))
+  }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: forbid-everything }
+spec: { podSelector: {}, policyTypes: [Ingress, Egress] }
+---
+# Out: every pod may ask the DNS and call pods in this namespace. The other side decides if it lets them in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: out-inside }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: {} }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+# Out to the internet: only the API pods, only HTTPS, and never to private addresses.
+# 169.254.169.254 is where a cloud server gives out its own access keys.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: out-providers }
+spec:
+  podSelector: { matchLabels: {{ toJson $api }} }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10] } }]
+      ports: [{ port: 443, protocol: TCP }]
+  {{- range $rule := $rules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: in-{{ $rule.to.app }}-{{ $rule.port }} }
+spec:
+  podSelector: { matchLabels: {{ toJson $rule.to }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: {{ $rule.port }}, protocol: TCP }]
+      from:
+        {{- range $rule.from }}
+        - podSelector: { matchLabels: {{ toJson . }} }
+        {{- end }}
+  {{- end }}
+  {{- if .Values.ingress.enabled }}
+---
+# Traefik is the web server that comes with k3s. It may call the API pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: in-from-internet }
+spec:
+  podSelector: { matchLabels: {{ toJson $api }} }
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: 8080, protocol: TCP }]
+      from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { app.kubernetes.io/name: traefik } } }]
+  {{- end }}
