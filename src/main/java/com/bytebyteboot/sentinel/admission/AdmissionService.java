@@ -56,7 +56,7 @@ public class AdmissionService {
         String app = team + "a" + caller.appId() + ":";
         String teamUsed = team + "used:" + month;
         String appUsed = app + "used:" + month;
-        String reservation = team + "hold:" + requestId;
+        String reservation = app + "hold:" + requestId;          // BudgetRepair reads the team and the app from this name
 
         List<?> answer;
         try {

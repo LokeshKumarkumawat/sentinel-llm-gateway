@@ -1,22 +1,29 @@
 package com.bytebyteboot.sentinel.usage;
 
 import java.time.ZoneOffset;
+import java.util.List;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 public class UsageStore {
 
     private final JdbcClient db;
+    private final TransactionTemplate transaction;
 
-    public UsageStore(JdbcClient db) {
+    public UsageStore(JdbcClient db, TransactionTemplate transaction) {
         this.db = db;
+        this.transaction = transaction;
     }
 
-    /**
-     * Returns true for a new event and false for one we already have. Saving twice is harmless.
-     */
+    /** Many bills with one commit. The commit is the slow part, because the database waits for the disk. */
+    public void saveAll(List<UsageEvent> events) {
+        transaction.executeWithoutResult(status -> events.forEach(this::save));
+    }
+
+    /** Returns true for a new event and false for one we already have. Saving twice is harmless. */
     public boolean save(UsageEvent e) {
         UsageEvent.Details d = e.details() == null ? UsageEvent.Details.NONE : e.details();
         // Dollars per million tokens x tokens = millionths of a dollar. No rounding problems.
