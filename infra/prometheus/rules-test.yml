@@ -1,0 +1,41 @@
+# Tests for the alerts. Run:  docker compose run --rm --entrypoint promtool prometheus test rules /etc/prometheus/rules-test.yml
+rule_files: [rules.yml]
+evaluation_interval: 30s
+tests:
+  - name: a dead provider wakes somebody up, but not after one bad moment
+    interval: 30s
+    input_series:
+      - { series: 'sentinel_circuit_open{name="gemini"}', values: "0 1 0 0 1 1 1 1 1" }
+      - { series: 'up{job="sentinel"}', values: "1x20" }
+    alert_rule_test:
+      - { eval_time: 1m, alertname: ProviderCircuitOpen, exp_alerts: [] }
+      - eval_time: 4m
+        alertname: ProviderCircuitOpen
+        exp_alerts:
+          - exp_labels: { severity: page, name: gemini }
+            exp_annotations: { summary: "Sentinel stopped calling gemini, because it kept failing." }
+
+  - name: slow only counts when it stays slow
+    interval: 1m
+    input_series:
+      - { series: 'sentinel_overhead_seconds_bucket{le="0.02"}', values: "0+90x20" }
+      - { series: 'sentinel_overhead_seconds_bucket{le="0.05"}', values: "0+100x20" }
+      - { series: 'sentinel_overhead_seconds_bucket{le="+Inf"}', values: "0+100x20" }
+      - { series: 'up{job="sentinel"}', values: "1x20" }
+    alert_rule_test:
+      - { eval_time: 3m, alertname: SentinelIsSlow, exp_alerts: [] }
+      - eval_time: 12m
+        alertname: SentinelIsSlow
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "The gateway itself adds more than 20 ms (p99)." }
+
+  - name: no gateway at all
+    interval: 30s
+    input_series: [{ series: 'up{job="sentinel"}', values: "1 1 0 0 0 0 0 0" }]
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: SentinelDown
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "No gateway answers. Every AI feature of the company is down." }

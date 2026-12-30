@@ -36,15 +36,42 @@ spring:
         cache:
           directory: ./.models                  # the embedding model is downloaded once, about 90 MB
 
+  lifecycle:
+    timeout-per-shutdown-phase: 80s             # a running stream may take this long to finish
+
 server:
   port: 8080
   shutdown: graceful                            # finish running streams before stopping
 
 management:
+  server:
+    port: 8081                                  # health and metrics have their own port. Never open it to the internet.
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      slo:
+        sentinel.overhead: 2ms,5ms,10ms,20ms,50ms,100ms,250ms
+        sentinel.stage: 1ms,2ms,5ms,10ms,20ms,50ms,250ms
+  tracing:
+    sampling:
+      probability: ${TRACE_SHARE:1.0}           # 1.0 = every call. Use 0.05 when there is real traffic.
+  opentelemetry:
+    tracing:
+      export:
+        otlp:
+          endpoint: ${TRACES_URL:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        enabled: false                          # Prometheus collects our metrics, so do not send them twice
+
 
 sentinel:
   admin-token: ${SENTINEL_ADMIN_TOKEN}
@@ -67,6 +94,9 @@ sentinel:
     fake-down: # nothing listens on this port. We use it to test failover.
       base-url: http://localhost:8099/v1
       api-key: not-needed
+    fake-fast: # answers at once. Only for load tests.
+      base-url: http://localhost:8088/v1
+      api-key: not-needed
   models:                                       # name = what apps send. upstream-model = what the provider gets.
     - { name: fake-chat,    provider: fake,   upstream-model: fake-chat }
     - { name: gemini-lite,  provider: gemini, upstream-model: gemini-3.1-flash-lite }
@@ -76,6 +106,7 @@ sentinel:
     - { name: fake-strong,  provider: fake,   upstream-model: fake-strong }
     - { name: fake-embed,   provider: fake,   upstream-model: fake-embed }
     - { name: fake-safe,    provider: fake-down, upstream-model: fake-down }
+    - { name: load-chat,    provider: fake-fast, upstream-model: load-chat }
 
   routing:
     stream-start-timeout: 10s                   # no first byte after 10 seconds: try the next provider
