@@ -3,7 +3,8 @@
 # Run it from the project folder:  bash scripts/smoke2.sh
 URL=${URL:-http://localhost:8080}
 FAKE=${FAKE:-http://localhost:8089}
-ADMIN=$(grep '^SENTINEL_ADMIN_TOKEN=' .env | cut -d= -f2-)
+ADMIN=${SENTINEL_ADMIN_TOKEN:-$(grep '^SENTINEL_ADMIN_TOKEN=' .env | cut -d= -f2-)}
+PSQL=${PSQL:-docker compose exec -T postgres psql}          # deploy/check.sh sets this one and the one above
 failed=0
 
 value() { sed -E "s/.*\"$1\":\"?([^\",}]+).*/\1/"; }
@@ -13,7 +14,7 @@ check() {
 admin() { curl -s -X "${3:-POST}" "$URL/admin/$1" -H "X-Admin-Token: $ADMIN" -H "Content-Type: application/json" -d "$2"; }
 chat()  { curl -siN "$URL/v1/chat/completions" -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d "$1"; }
 ask()   { chat "{\"model\":\"$1\",\"stream\":${3:-false},\"messages\":[{\"role\":\"user\",\"content\":\"$2\"}]}"; }
-sql()   { docker compose exec -T postgres psql -U sentinel -tAc "$1"; }
+sql()   { $PSQL -U sentinel -tAc "$1"; }
 
 team=$(admin teams "{\"name\":\"smoke2-$(date +%s)\",\"monthlyTokenLimit\":1000000}" | value teamId)
 app=$(admin "teams/$team/apps" '{"name":"bot","monthlyTokenLimit":1000000,"requestsPerMinute":600,"burst":100}' | value appId)

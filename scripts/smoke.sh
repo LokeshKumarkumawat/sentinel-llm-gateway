@@ -2,7 +2,8 @@
 # Checks the whole gateway from the outside. Uses only the fake provider, so it costs nothing.
 # Run it from the project folder:  bash scripts/smoke.sh
 URL=${URL:-http://localhost:8080}
-ADMIN=$(grep '^SENTINEL_ADMIN_TOKEN=' .env | cut -d= -f2-)
+ADMIN=${SENTINEL_ADMIN_TOKEN:-$(grep '^SENTINEL_ADMIN_TOKEN=' .env | cut -d= -f2-)}
+PSQL=${PSQL:-docker compose exec -T postgres psql}          # deploy/check.sh sets this one and the one above
 failed=0
 
 value() { sed -E "s/.*\"$1\":\"?([^\",}]+).*/\1/"; }          # reads one field from small JSON
@@ -34,9 +35,8 @@ codes=$(for i in $(seq 15); do chat "$key" "$(say fake-chat false hi)" & done; w
 check "too many calls at once get 429"    "HTTP 429"       "$codes"
 
 sleep 3
-rows=$(docker compose exec -T postgres psql -U sentinel -tAc "SELECT count(*) FROM usage_event WHERE team_id = $team")
+rows=$($PSQL -U sentinel -tAc "SELECT count(*) FROM usage_event WHERE team_id = $team")
 served=$(( 4 + $(grep -o 'HTTP 200' <<< "$codes" | wc -l) ))   # 4 = the single calls above that reached the provider
 check "every provider call is in the database" "= $served ="   "= $(echo $rows) ="
 
 [[ $failed == 0 ]] && echo "ALL GOOD" || { echo "SOMETHING FAILED"; exit 1; }
-

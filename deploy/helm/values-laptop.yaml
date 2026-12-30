@@ -1,3 +1,9 @@
 # Kubernetes on your own laptop, with an image that you built yourself.
 image: { repository: sentinel }
-observe: { jaeger: true, traceShare: "1.0" }
+observe: { jaeger: false, traceShare: "1.0" }
+api:
+  minReplicas: 1
+  maxReplicas: 1
+  resources: { requests: { memory: 500Mi } }
+worker:
+  resources: { requests: { memory: 400Mi } }
