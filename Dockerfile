@@ -1,6 +1,6 @@
 # ---- 1. Build: this part never leaves the build machine ----
 # $BUILDPLATFORM: the build runs on the processor of your machine, also when the image is for another one.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:21-jdk-noble AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk-noble AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
@@ -19,7 +19,7 @@ ADD --chmod=644 --checksum=sha256:da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75
 
 # ---- 2. Run: only Java, our code and the model. No Maven, no source code. ----
 # Not "alpine": the embedding library needs the normal C library of Linux.
-FROM eclipse-temurin:21-jre-noble
+FROM eclipse-temurin:25-jre-noble
 WORKDIR /app
 COPY --from=build /model/ /app/model/
 COPY --from=build /layers/dependencies/ ./
