@@ -1,0 +1,6 @@
+# Opens a pull request when a library, an image or an action has a new version. The tests above tell you if it is safe.
+version: 2
+updates:
+  - { package-ecosystem: maven, directory: "/", schedule: { interval: weekly }, groups: { all: { patterns: ["*"] } } }
+  - { package-ecosystem: docker, directory: "/", schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: "/", schedule: { interval: weekly }, groups: { all: { patterns: ["*"] } } }
