@@ -1,5 +1,5 @@
 # The small cloud server. Write your GitHub name here, in small letters.
-image: { repository: ghcr.io/your-name/sentinel }
+image: { repository: ghcr.io/lokeshkumarkumawat/sentinel-llm-gateway }
 
 # Step 13 of the guide turns this on. Until then nobody can reach Sentinel from the internet.
 ingress: { enabled: false, host: "" }
