@@ -1,0 +1,222 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Sentinel on one small server. No open port, a budget with an automatic stop, a stop every night, backups in S3.
+
+Parameters:
+  Email: { Type: String, Description: AWS sends the budget alarms to this address }
+  Ami: { Type: "AWS::EC2::Image::Id", Description: "Ubuntu 24.04. cloud.sh finds it once and then keeps it." }
+  ServerType:
+    Type: String
+    Default: t3a.large
+    AllowedValues: [t3a.large, m7i-flex.large]     # both: 2 CPUs, 8 GB. The second one is allowed in the free plan of new accounts.
+  MonthlyLimitUsd: { Type: Number, Default: 15, MinValue: 5 }
+  NightStop: { Type: String, Default: "cron(0 23 * * ? *)", Description: The server stops every day at this time }
+  TimeZone: { Type: String, Default: Asia/Kolkata }
+  OpenHttps: { Type: String, Default: "no", AllowedValues: ["no", "yes"], Description: "yes: a fixed address, and port 443 is open for everybody" }
+
+Conditions:
+  Https: !Equals [!Ref OpenHttps, "yes"]
+  IsT3a: !Equals [!Ref ServerType, t3a.large]
+
+Resources:
+  # ---- Network. No NAT gateway: it costs more than the server. ----
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties: { CidrBlock: 10.20.0.0/24, EnableDnsHostnames: true }
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  InternetToVpc:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Internet }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties: { VpcId: !Ref Vpc, CidrBlock: 10.20.0.0/26, MapPublicIpOnLaunch: true }
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  RouteOut:
+    Type: AWS::EC2::Route
+    DependsOn: InternetToVpc
+    Properties: { RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Internet }
+  RoutesToSubnet:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref Routes }
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Nothing may come in. Not even SSH.
+      VpcId: !Ref Vpc
+      SecurityGroupIngress: !If
+        - Https
+        - [{ IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS for everybody }]
+        - !Ref AWS::NoValue
+
+  # ---- What the server itself may do in AWS: take part in Session Manager, and add files to the backup. Not read, not delete. ----
+  ServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"]
+      Policies:
+        - PolicyName: add-backups
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${Backups.Arn}/*" }]
+  ServerProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref ServerRole] }
+
+  Backups:
+    Type: AWS::S3::Bucket
+    Properties:
+      VersioningConfiguration: { Status: Enabled }         # an overwritten file is still there as an old version
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: delete-old-backups, Status: Enabled, Prefix: backup/, ExpirationInDays: 30, NoncurrentVersionExpiration: { NoncurrentDays: 7 } }
+
+  Server:
+    Type: AWS::EC2::Instance
+    DependsOn: [RouteOut, RoutesToSubnet]
+    Properties:
+      ImageId: !Ref Ami
+      InstanceType: !Ref ServerType
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref Firewall]
+      IamInstanceProfile: !Ref ServerProfile
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }     # a pod cannot steal the keys of the server
+      CreditSpecification: !If [IsT3a, { CPUCredits: standard }, !Ref "AWS::NoValue"]    # slow down instead of costing extra
+      BlockDeviceMappings:
+        - { DeviceName: /dev/sda1, Ebs: { VolumeSize: 30, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true } }
+      PropagateTagsToVolumeOnCreation: true
+      Tags: [{ Key: Name, Value: sentinel }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Runs once, at the first start. Follow it with: sudo tail -f /var/log/sentinel-setup.log
+          set -euo pipefail
+          exec > /var/log/sentinel-setup.log 2>&1
+
+          mkdir -p /etc/rancher/k3s
+          cat > /etc/rancher/k3s/config.yaml <<'FILE'
+          secrets-encryption: true
+          write-kubeconfig-mode: "0600"
+          kubelet-arg:
+            - system-reserved=memory=600Mi
+            - eviction-hard=memory.available<200Mi,nodefs.available<10%
+          FILE
+
+          # One fixed version. The checksum stops us if the install script was changed on the way.
+          curl -sSfL --retry 5 -o /root/install-k3s.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.4%2Bk3s1/install.sh
+          echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  /root/install-k3s.sh" | sha256sum -c
+          INSTALL_K3S_VERSION=v1.37.4+k3s1 sh /root/install-k3s.sh
+
+          snap install aws-cli --classic
+
+          cat > /usr/local/bin/sentinel-backup <<'FILE'
+          #!/bin/bash
+          # Database backup, and the last line of the audit log, to a place that this server cannot change later.
+          set -euo pipefail
+          in_postgres() { k3s kubectl -n sentinel exec postgres-0 -- "$@"; }
+          day=$(date -u +%F)
+          file=$(mktemp -p /var/tmp)
+          trap 'rm -f "$file"' EXIT
+          in_postgres pg_dump -U sentinel -Fc sentinel > "$file"
+          /snap/bin/aws s3 cp --only-show-errors "$file" "s3://${Backups}/backup/$day.dump"
+          in_postgres psql -U sentinel -tAc "SELECT seq || ' ' || hash FROM audit_log ORDER BY seq DESC LIMIT 1" |
+            /snap/bin/aws s3 cp --only-show-errors - "s3://${Backups}/audit/$day.txt"
+          echo "Backup $day done, $(stat -c %s "$file") bytes"
+          FILE
+          chmod 700 /usr/local/bin/sentinel-backup
+
+          cat > /etc/systemd/system/sentinel-backup.service <<'FILE'
+          [Unit]
+          Description=Sentinel backup
+          After=k3s.service
+          StartLimitIntervalSec=1h
+          StartLimitBurst=4
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/bin/sentinel-backup
+          Restart=on-failure
+          RestartSec=120
+          FILE
+          cat > /etc/systemd/system/sentinel-backup.timer <<'FILE'
+          [Unit]
+          Description=Sentinel backup every day, before the night stop
+          [Timer]
+          OnCalendar=*-*-* 22:30 ${TimeZone}
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          FILE
+          systemctl daemon-reload
+          systemctl enable --now sentinel-backup.timer
+          echo "SETUP DONE"
+
+  FixedAddress:
+    Type: AWS::EC2::EIP
+    Condition: Https
+    DependsOn: InternetToVpc
+    Properties: { Domain: vpc, InstanceId: !Ref Server }
+
+  # ---- Guard 1: stop every night. Nobody forgets a running server for a month. ----
+  StopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: scheduler.amazonaws.com }, Action: "sts:AssumeRole" }]
+      Policies:
+        - PolicyName: stop-this-server
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement: [{ Effect: Allow, Action: "ec2:StopInstances", Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}" }]
+  StopEveryNight:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Ref NightStop
+      ScheduleExpressionTimezone: !Ref TimeZone
+      FlexibleTimeWindow: { Mode: "OFF" }
+      Target:
+        Arn: !Sub "arn:${AWS::Partition}:scheduler:::aws-sdk:ec2:stopInstances"
+        RoleArn: !GetAtt StopRole.Arn
+        Input: !Sub '{"InstanceIds":["${Server}"]}'
+
+  # ---- Guard 2: e-mails at 50% and 80% of the money, and a stop at 100%. ----
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyLimitUsd, Unit: USD }
+        CostTypes: { IncludeCredit: false, IncludeRefund: false }      # count the real use, also when free credits pay for it
+      NotificationsWithSubscribers:
+        - { Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50 }, Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref Email }] }
+        - { Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80 }, Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref Email }] }
+  BudgetStopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{ Effect: Allow, Principal: { Service: budgets.amazonaws.com }, Action: "sts:AssumeRole" }]
+      ManagedPolicyArns: [!Sub "arn:${AWS::Partition}:iam::aws:policy/AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM"]
+  BudgetStop:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref Budget
+      NotificationType: ACTUAL
+      ActionThreshold: { Type: PERCENTAGE, Value: 100 }
+      ActionType: RUN_SSM_DOCUMENTS
+      ApprovalModel: AUTOMATIC
+      Definition: { SsmActionDefinition: { Subtype: STOP_EC2_INSTANCES, Region: !Ref "AWS::Region", InstanceIds: [!Ref Server] } }
+      ExecutionRoleArn: !GetAtt BudgetStopRole.Arn
+      Subscribers: [{ Type: EMAIL, Address: !Ref Email }]
+
+Outputs:
+  ServerId: { Value: !Ref Server }
+  BackupBucket: { Value: !Ref Backups }
+  Address: { Value: !If [Https, !Ref FixedAddress, "closed"] }
